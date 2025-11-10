@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>MediCalc — Unit & Measurement Converter</title>
+<style>
+:root{
+    --bg:#0e2a4f;
+    --card:#12396b;
+    --muted:#b0c4de;
+    --accent:#1e90ff;
+    --glass: rgba(255,255,255,0.05);
+}
+*{box-sizing:border-box;font-family:Arial,sans-serif;}
+body{
+    margin:0;
+    background: linear-gradient(180deg,#0b1e3f 0%, #0e2a4f 100%);
+    color:#e6eef6;
+    min-height:100vh;
+    display:flex;
+    justify-content:center;
+    align-items:flex-start;
+    padding:20px;
+}
+.wrap{
+    width:100%;
+    max-width:400px;
+}
+header{
+    display:flex;
+    align-items:center;
+    gap:12px;
+    margin-bottom:20px;
+}
+header h1{
+    font-size:18px;
+    margin:0;
+}
+header .subtitle{
+    font-size:12px;
+    color:var(--muted);
+}
+.card{
+    background:var(--card);
+    padding:20px;
+    border-radius:12px;
+    box-shadow:0 6px 20px rgba(2,6,23,0.6);
+    margin-bottom:20px;
+}
+label{display:block;font-size:13px;margin-bottom:6px;color:var(--muted);}
+select,input,button{width:100%;padding:10px;margin-bottom:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:inherit;}
+button.primary{background:var(--accent);border:none;color:#fff;font-weight:600;}
+.result{background:var(--glass);padding:12px;border-radius:8px;font-size:16px;margin-top:10px;word-break:break-word;}
+.history{margin-top:10px;max-height:150px;overflow:auto;padding:8px;border-radius:8px;background:rgba(255,255,255,0.02);}
+.history-item{padding:5px;border-bottom:1px dashed rgba(255,255,255,0.02);font-size:13px;color:var(--muted);}
+</style>
+</head>
+<body>
+<div class="wrap">
+    <header>
+        <div style="width:40px;height:40px;border-radius:8px;background:linear-gradient(135deg,#0b1220,#06202b);display:flex;align-items:center;justify-content:center">⚕️</div>
+        <div>
+            <h1>MediCalc — Converter</h1>
+            <div class="subtitle">Quick conversions for science & medical tech</div>
+        </div>
+    </header>
+
+    <div class="card">
+        <label>Category</label>
+        <select id="category">
+            <option value="length">Length</option>
+            <option value="mass">Mass</option>
+            <option value="volume">Volume</option>
+            <option value="temperature">Temperature</option>
+            <option value="concentration">Concentration</option>
+            <option value="scientific">Scientific Notation</option>
+        </select>
+
+        <div id="inputs"></div>
+
+        <button id="convertBtn" class="primary">Convert</button>
+        <button id="swapBtn">Swap</button>
+        <button id="clearBtn">Clear</button>
+
+        <div id="resultBox" class="result" style="display:none;"></div>
+        <div class="history" id="history"></div>
+    </div>
+
+    <div class="card">
+        <h3>How to use</h3>
+        <ol style="color:var(--muted);font-size:13px">
+            <li>Choose a category (Length, Mass, etc.)</li>
+            <li>Enter a number in decimal or scientific notation</li>
+            <li>Click Convert, use Swap or Clear as needed</li>
+        </ol>
+    </div>
+</div>
+
+<script>
+// Helpers
+function el(q){return document.querySelector(q)}
+function create(tag, attrs){const t=document.createElement(tag);if(attrs)Object.assign(t,attrs);return t}
+function parseNumber(v){if(typeof v==='number') return v; v=String(v).trim(); v=v.replace(/,/g,''); return Number(v);}
+
+// Convert number to true exponential notation: 3.20000 × 10⁻⁴
+function toExponentialString(num, sig=6){
+    if(num===0) return '0';
+    const e = Math.floor(Math.log10(Math.abs(num)));
+    const m = num / Math.pow(10, e);
+    return m.toPrecision(sig) + ' × 10' + (e>=0?'⁺':'⁻') + Math.abs(e);
+}
+
+// Converters
+const converters={
+    length:{units:['mm','cm','m','km'], convert:(v,f,t)=>{const toM={mm:v=>v/1000,cm:v=>v/100,m:v=>v,km:v=>v*1000}; const fromM={mm:v=>v*1000,cm:v=>v*100,m:v=>v,km:v=>v/1000}; return fromM[t](toM[f](v));}},
+    mass:{units:['µg','mg','g','kg'], convert:(v,f,t)=>{const toG={'µg':v=>v/1e6,'mg':v=>v/1000,'g':v=>v,'kg':v=>v*1000}; const fromG={'µg':v=>v*1e6,'mg':v=>v*1000,'g':v=>v,'kg':v=>v/1000}; return fromG[t](toG[f](v));}},
+    volume:{units:['µL','mL','L'], convert:(v,f,t)=>{const toL={'µL':v=>v/1e6,'mL':v=>v/1000,'L':v=>v}; const fromL={'µL':v=>v*1e6,'mL':v=>v*1000,'L':v=>v}; return fromL[t](toL[f](v));}},
+    temperature:{units:['°C','°F','K'], convert:(v,f,t)=>{let c=f==='°C'?v:f==='°F'?(v-32)*5/9:v-273.15; return t==='°C'?c:t==='°F'?c*9/5+32:c+273.15;}},
+    concentration:{units:['mg/dL','mmol/L'], convert:(v,f,t)=>{const factor=18.016; if(f.includes('mg')&&t.includes('mmol')) return v/factor; if(f.includes('mmol')&&t.includes('mg')) return v*factor; return NaN;}},
+    scientific:{
+        units:['scientific','standard'],
+        convert:(v,f,t)=>{
+            let num=parseFloat(v);
+            if(isNaN(num)) return 'NaN';
+            if(t==='scientific') return toExponentialString(num); // 3.20000 × 10⁻⁴
+            if(t==='standard') return num.toString();             // 0.00032
+            return num;
+        }
+    }
+};
+
+// UI
+const category=el('#category'), inputs=el('#inputs'), resultBox=el('#resultBox'), historyBox=el('#history');
+let history=[];
+
+function makeSelect(id,options){const s=create('select'); s.id=id; options.forEach(o=>{const opt=create('option'); opt.value=o; opt.textContent=o; s.appendChild(opt);}); return s;}
+
+function renderInputs(){
+    inputs.innerHTML='';
+    const cat=category.value;
+    const conv=converters[cat];
+    inputs.appendChild(create('label',{textContent:'Value'}));
+    inputs.appendChild(create('input',{id:'valueInput',placeholder:'Enter value (e.g., 0.00032)'}));
+    inputs.appendChild(create('label',{textContent:'From'}));
+    inputs.appendChild(makeSelect('fromUnit',conv.units));
+    inputs.appendChild(create('label',{textContent:'To'}));
+    inputs.appendChild(makeSelect('toUnit',conv.units));
+}
+
+function addHistory(entry){history.unshift(entry); if(history.length>20) history.pop(); historyBox.innerHTML=''; history.forEach(h=>{const d=create('div',{className:'history-item'}); d.textContent=h; historyBox.appendChild(d);});}
+
+function doConvert(){
+    const cat=category.value; const conv=converters[cat];
+    const raw=el('#valueInput').value; const from=el('#fromUnit').value; const to=el('#toUnit').value;
+    const out=conv.convert(raw,from,to);
+    resultBox.style.display='block'; resultBox.textContent=out+'';
+    addHistory(`${raw} ${from} → ${out} ${to}`);
+}
+
+function swapUnits(){const f=el('#fromUnit'); const t=el('#toUnit'); [f.value,t.value]=[t.value,f.value];}
+
+category.addEventListener('change',()=>{renderInputs(); resultBox.style.display='none';});
+el('#convertBtn').addEventListener('click',doConvert);
+el('#swapBtn').addEventListener('click',swapUnits);
+el('#clearBtn').addEventListener('click',()=>{el('#valueInput').value=''; resultBox.style.display='none';});
+document.addEventListener('keydown',(e)=>{if(e.key==='Enter') doConvert();});
+renderInputs();
+</script>
+</body>
+</html>
+<a href="MEDICALC 3.htm" target="_self" title="Open MediCalc">Open MediCalc Website</a>
